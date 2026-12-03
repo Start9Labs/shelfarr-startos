@@ -11,6 +11,8 @@ const shape = z.looseObject({
   qbittorrentConnected: z.boolean().catch(false),
   nzbgetConnected: z.boolean().catch(false),
   prowlarrConnected: z.boolean().nullable().catch(null),
+  // Every name each shared volume, by id, has been granted under. Never pruned.
+  sharedVolumeNames: z.record(z.string(), z.array(z.string())).catch({}),
 })
 
 export const storeJson = FileHelper.json(

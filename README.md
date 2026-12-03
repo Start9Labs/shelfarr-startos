@@ -16,6 +16,7 @@
 - [Image and Container Runtime](#image-and-container-runtime)
 - [Volume and Data Layout](#volume-and-data-layout)
 - [File Models](#file-models)
+- [Shared Volumes](#shared-volumes)
 - [Dependencies](#dependencies)
 - [Network Access and Interfaces](#network-access-and-interfaces)
 - [Installation and First-Run Flow](#installation-and-first-run-flow)
@@ -34,25 +35,26 @@ Before opening the listener, the `bootstrap` oneshot runs the upstream entrypoin
 
 ## Volume and Data Layout
 
-Application state and package state use separate volumes. Output libraries and completed downloads use selected file-manager volumes, not the app volume.
+Application state and package state use separate volumes. Output libraries and completed downloads use selected file-manager volumes or granted StartOS shared volumes, not the app volume.
 
-| Volume                     | Mount                            | Contents                                                                                |
-| -------------------------- | -------------------------------- | --------------------------------------------------------------------------------------- |
-| `main/storage`             | `/rails/storage`                 | SQLite databases, uploads, attachments, generated signing and encryption keys           |
-| `main/tmp`                 | `/rails/tmp`                     | Disk-backed temporary files, staging and cached download archives; `TMPDIR` points here |
-| `startos`                  | Unmounted                        | `store.json` containing credentials and selections                                      |
-| FileBrowser Quantum `data` | `/mnt/filebrowser`, read-write   | Shared libraries and downloads                                                          |
-| NextExplorer `data`        | `/mnt/nextexplorer`, read-write  | Shared libraries and downloads, one directory per location                              |
-| qBittorrent `public`       | `/mnt/qbittorrent`, read-only    | Shared API key and download-location export, while connected and installed              |
-| NZBGet `public`            | `/mnt/nzbget`, read-only         | Restricted credentials and completed-download root, while connected and installed       |
-| Prowlarr `public`          | `/mnt/prowlarr`, read-only       | Shared API key, while connected and installed                                           |
-| Audiobookshelf `public`    | `/mnt/audiobookshelf`, read-only | Automatically provisioned API key while connected and installed                         |
+| Volume                     | Mount                                    | Contents                                                                                |
+| -------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------- |
+| `main/storage`             | `/rails/storage`                         | SQLite databases, uploads, attachments, generated signing and encryption keys           |
+| `main/tmp`                 | `/rails/tmp`                             | Disk-backed temporary files, staging and cached download archives; `TMPDIR` points here |
+| `startos`                  | Unmounted                                | `store.json` containing credentials and selections                                      |
+| FileBrowser Quantum `data` | `/mnt/filebrowser`, read-write           | Shared libraries and downloads                                                          |
+| NextExplorer `data`        | `/mnt/nextexplorer`, read-write          | Shared libraries and downloads, one directory per location                              |
+| qBittorrent `public`       | `/mnt/qbittorrent`, read-only            | Shared API key and download-location export, while connected and installed              |
+| NZBGet `public`            | `/mnt/nzbget`, read-only                 | Restricted credentials and completed-download root, while connected and installed       |
+| Prowlarr `public`          | `/mnt/prowlarr`, read-only               | Shared API key, while connected and installed                                           |
+| Audiobookshelf `public`    | `/mnt/audiobookshelf`, read-only         | Automatically provisioned API key while connected and installed                         |
+| Each granted shared volume | `/mnt/volumes/<volume name>`, as granted | Shared libraries and downloads                                                          |
 
-The own storage mount masks any files baked into the image's storage directory; fresh installations generate their own keys. Media mount paths must match qBittorrent and NZBGet. A download and output path on one mounted filesystem can support hardlinks; different file managers cannot share them.
+The own storage mount masks any files baked into the image's storage directory; fresh installations generate their own keys. Media mount paths must match qBittorrent and NZBGet, and shared-volume paths match qBittorrent and the \*arr packages. A download and output path on one mounted filesystem can support hardlinks; different file managers cannot share them.
 
 ## File Models
 
-`startos/store.json` is the only file model. Install merges schema defaults; actions update the admin password, media-source selection, three output paths and connection selections. The entire modeled state is watched by `main`; edits restart the service.
+`startos/store.json` is the only file model. Install merges schema defaults; actions update the admin password, media-source selection, three output paths and connection selections. The entire modeled state except `sharedVolumeNames` is watched by `main`; edits restart the service. `sharedVolumeNames` records, by volume id, every name a shared volume has been granted under; it is never pruned.
 
 Every start reconciles the `admin` password and role, password authentication, and output paths through upstream models. A changed password also clears lockout and revokes admin sessions; two-factor configuration is preserved. Managed output paths overwrite conflicting UI changes at the next start. Other upstream settings remain in SQLite and are not modeled or rewritten by the package.
 
@@ -62,11 +64,21 @@ The independently managed `NZBGet (StartOS)` record uses client type `nzbget`, i
 
 Audiobookshelf selection begins unset, preserving manual library-platform settings. **Connect Audiobookshelf** toggles `audiobookshelfConnected`. While connected, startup resolves the local bridge address, reads the automatically provisioned `public/api-key` reactively, and selects Audiobookshelf as the active library platform. No API-token input is accepted or stored in the package’s desired-state model. The credential is cached by the upstream application in SQLite as required by its integration. Library IDs are user-owned: Shelfarr’s settings page lists Audiobookshelf’s libraries once connected, and the package never writes them, except to clear library and scan-library IDs when switching from another platform, avoiding reuse of that platform’s IDs. Comics fall back to the ebook library upstream. Disconnecting clears the managed URL and token on every start, preventing reconnects without overwriting another platform’s credentials. An unavailable bridge leaves existing application settings untouched. A missing or withdrawn export from an available Audiobookshelf clears Shelfarr’s managed URL/token, preventing reuse of a cached credential; a new export restarts reconciliation automatically. No private Audiobookshelf volume is mounted or modified.
 
+## Shared Volumes
+
+The manifest declares `sharedVolumes: true` (StartOS 0.4.3 or later). Every volume granted to Shelfarr is mounted at `/mnt/volumes/<volume name>`, read-only or read/write as granted; qBittorrent and the \*arr packages use the same path, so recorded paths are interchangeable and imports need no path mapping. Granting, revoking, renaming or changing a volume's access restarts Shelfarr. A volume that is offline at startup is skipped rather than failing the start, unless an output folder is on it.
+
+- **Storage.** A granted volume counts as storage for **Media Storage**: output folders may be beneath `/mnt/volumes/<volume name>`. Output folders must be on a volume that is mounted and granted read/write; otherwise startup fails with a message saying so. A read/write grant lets Shelfarr create, overwrite, move and delete files anywhere on the volume (imports in move mode delete the download), not only in its output folders. A read-only grant is enough for a downloader's folder that Shelfarr imports by copying.
+- **qBittorrent.** When qBittorrent downloads to a shared volume, its `download-location.json` export names the volume's id and subpath instead of a path. Shelfarr resolves it to `/mnt/volumes/<name>/<subpath>` and needs its own grant to that volume; without one startup fails until access is given or qBittorrent is disconnected.
+- **Renames.** A rename moves the mount path. Shelfarr records absolute paths throughout its SQLite databases (books, downloads, imports, uploads, client and path settings, queued jobs, including serialized state), so every start rewrites each former path prefix of a granted volume to its current one in every text column of the primary and queue databases, inside one transaction per database, before the listener opens. Stored output folders follow the same mapping. A name more than one volume has held is never rewritten, its paths being ambiguous.
+- **Health check.** While any volume is granted, **Shared Volumes** lists the mounted volumes, or fails naming those that were not available at startup.
+- **Backups.** A StartOS backup of Shelfarr does not include shared volumes; back them up separately. A restored volume is a new volume with a new id and must be granted again.
+
 ## Dependencies
 
-All dependencies are optional selections. At least one file manager must be selected; selected storage must be installed before startup, preventing output files from falling onto an unmounted container path.
+All dependencies are optional selections. Output folders must be inside a selected file manager or a granted shared volume; selected file managers must be installed before startup, preventing output files from falling onto an unmounted container path.
 
-FileBrowser Quantum and NextExplorer are `exists` dependencies with read-write data mounts. Their daemons need not have been started or remain running: missing output folders are prepared independently, without recursively changing shared data ownership. Audiobookshelf, Prowlarr, qBittorrent and NZBGet are `running` dependencies with `primary` health expectations and read-only credential mounts. Their bridge addresses and consumed credentials are watched reactively. Both downloaders publish their import roots, which are watched and reapplied when changed. Unrelated export fields do not restart Shelfarr. Each downloader's file manager must be included in Media Storage. An available root outside selected storage blocks startup until that selection is corrected or the downloader is disconnected; the package never fabricates an import path.
+FileBrowser Quantum and NextExplorer are `exists` dependencies with read-write data mounts. Their daemons need not have been started or remain running: missing output folders are prepared independently, without recursively changing shared data ownership. Audiobookshelf, Prowlarr, qBittorrent and NZBGet are `running` dependencies with `primary` health expectations and read-only credential mounts. Their bridge addresses and consumed credentials are watched reactively. Both downloaders publish their import roots, which are watched and reapplied when changed. Unrelated export fields do not restart Shelfarr. Each downloader's file manager must be included in Media Storage, or its shared volume granted to Shelfarr. An available root outside selected storage blocks startup until that selection is corrected or the downloader is disconnected; the package never fabricates an import path.
 
 Audiobookshelf requires its automatic credential-export package and also expects the `integrations` health check. While connected, a critical task requests **Service Integrations** with `integrationsEnabled: true`. It is opt-in because upstream library scans require administrator API access; the exported account is a dedicated non-root admin, not a scan-only security boundary. Disabling the Shelfarr connection hides this task but does not revoke credentials used by other services; use Audiobookshelf’s action to revoke the shared credential globally. While connected, disabling Service Integrations re-arms the task and keeps Shelfarr stopped until integrations are re-enabled or the connection is disabled; **Disconnect Audiobookshelf** runs while Shelfarr is stopped. Missing downloader/indexer addresses or keys leave existing application settings untouched, and installing the dependency later re-runs startup reconciliation. Dependency declarations warn about availability rather than gating the listener themselves.
 
@@ -95,11 +107,13 @@ The actions change the stored desired state. While running, changed state restar
 
 ## Tasks
 
-Two reactive critical prompts block startup while setup is incomplete. The password prompt is raised while `adminPassword` is null and clears when generated. The storage prompt is raised while `mediaSources` is empty and clears when storage is selected. Either can return if its stored value is cleared. Audiobookshelf also carries the critical service-integration task described above.
+Two reactive critical prompts block startup while setup is incomplete. The password prompt is raised while `adminPassword` is null and clears when generated. The storage prompt is raised while the output folders are not inside a selected file manager or a granted shared volume, and clears once they are. Either can return if its stored value is cleared. Audiobookshelf also carries the critical service-integration task described above.
 
 ## Health Checks
 
 The `primary` Web Interface check probes `/up` on port 5056 using the SDK's default grace period. It indicates that Rails responds, not that an external metadata provider, indexer, or download client works.
+
+The `shared-volumes` check exists only while a volume is granted; it is evaluated once per start (see [Shared Volumes](#shared-volumes)).
 
 A failed bootstrap prevents the listener starting. Check logs for schema preparation errors, inaccessible shared output directories, or invalid integration credentials. A ready web check is not proof of successful book acquisition or background-job completion.
 
@@ -107,13 +121,13 @@ A failed bootstrap prevents the listener starting. Check logs for schema prepara
 
 StartOS stops Shelfarr and copies `main` and `startos`; quiescent SQLite databases and the generated encryption keys are captured together. `/tmp` within the own volume is excluded as temporary and derived data. In-flight temporary work may need retrying after restore.
 
-Mounted dependency volumes are not captured. File managers and download clients must be backed up separately; a restored database alone does not restore its library files. On restart, current dependency addresses and credentials replace stored connection details, including both downloaders' published import roots.
+Mounted dependency volumes and shared volumes are not captured. File managers and download clients must be backed up separately; a restored database alone does not restore its library files. On restart, current dependency addresses and credentials replace stored connection details, including both downloaders' published import roots.
 
 ## Limitations and Differences
 
 The package deliberately manages access, storage and local connection details.
 
-1. No local media library or access to qBittorrent-private downloads is provided. Output directories must be beneath selected shared storage; removing selected storage prevents startup until repaired.
+1. No local media library or access to qBittorrent-private downloads is provided. Output directories must be beneath a selected file manager or a read/write shared volume; removing that storage prevents startup until repaired.
 2. Output folders, the reserved admin login, password authentication and selected integration details are reapplied at startup. Conflicting application edits do not survive restart.
 3. The beta Libation/Audible companion is not bundled. Audiobookshelf requires its Service Integrations opt-in and matching shared folders; credentials are provided automatically and libraries are chosen in Shelfarr. Other library platforms remain manually configured.
 4. Provider availability remains external. No downloader, metadata server or challenge-solving browser is bundled.

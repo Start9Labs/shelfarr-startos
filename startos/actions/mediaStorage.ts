@@ -1,7 +1,12 @@
 import { storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
-import { validMediaPaths } from '../utils'
+import {
+  outputPaths,
+  recordVolumeNames,
+  storageRoots,
+  validMediaPaths,
+} from '../utils'
 
 const { InputSpec, Value } = sdk
 
@@ -10,7 +15,7 @@ export const mediaStorage = sdk.Action.withInput(
   async () => ({
     name: i18n('Media Storage'),
     description: i18n(
-      'Choose shared storage and output folders. Changing storage restarts Shelfarr but does not move files.',
+      'Choose storage and output folders. Shared volumes Shelfarr has access to are mounted at /mnt/volumes/<volume name>. Changing storage restarts Shelfarr but does not move files.',
     ),
     warning: null,
     allowedStatuses: 'any',
@@ -21,14 +26,13 @@ export const mediaStorage = sdk.Action.withInput(
     mediaSources: Value.multiselect({
       name: i18n('Storage'),
       description: i18n(
-        'FileBrowser Quantum: /mnt/filebrowser. NextExplorer: /mnt/nextexplorer, with one folder per location.',
+        'FileBrowser Quantum: /mnt/filebrowser. NextExplorer: /mnt/nextexplorer, with one folder per location. Leave empty to use only shared volumes.',
       ),
       values: {
         filebrowser: 'FileBrowser Quantum',
         nextexplorer: 'NextExplorer',
       },
       default: [],
-      minLength: 1,
     }),
     audiobookPath: Value.text({
       name: i18n('Audiobook Folder'),
@@ -46,28 +50,39 @@ export const mediaStorage = sdk.Action.withInput(
       default: '/mnt/filebrowser/Shelfarr/comics',
     }),
   }),
-  async () => {
+  async ({ effects }) => {
     const store = await storeJson.read().once()
+    const granted = await sdk.getSharedVolumes(effects).once()
     return (
       store && {
         mediaSources: store.mediaSources,
-        audiobookPath: store.audiobookPath,
-        ebookPath: store.ebookPath,
-        comicbookPath: store.comicbookPath,
+        ...outputPaths(store, granted),
       }
     )
   },
   async ({ effects, input }) => {
+    const granted = await sdk.getSharedVolumes(effects).once()
     if (
-      !validMediaPaths(input.mediaSources, [
-        input.audiobookPath,
-        input.ebookPath,
-        input.comicbookPath,
-      ])
+      !validMediaPaths(
+        storageRoots(
+          input.mediaSources,
+          granted.map((v) => v.name),
+        ),
+        [input.audiobookPath, input.ebookPath, input.comicbookPath],
+      )
     )
       throw new Error(
         i18n('Output folders must be inside selected storage, not its root.'),
       )
-    await storeJson.merge(effects, input)
+    // Records the names the input's paths were written under.
+    await storeJson.update(
+      effects,
+      (s) =>
+        s && {
+          ...s,
+          ...input,
+          sharedVolumeNames: recordVolumeNames(s.sharedVolumeNames, granted),
+        },
+    )
   },
 )
