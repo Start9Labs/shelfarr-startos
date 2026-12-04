@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises'
-import { FileHelper } from '@start9labs/start-sdk'
+import { FileHelper, z } from '@start9labs/start-sdk'
 import { manifest as nzbgetManifest } from 'nzbget-startos/startos/manifest'
 import { credentialsShape } from 'nzbget-startos/startos/fileModels/credentials'
 import {
@@ -34,21 +34,33 @@ import {
   bootstrapScript,
   mediaMountpoints,
   prepareMediaScript,
+  resolveOutputPaths,
+  sharedVolumePath,
+  storageRoots,
   uiPort,
   validMediaPaths,
 } from './utils'
+
+// The sharedVolume field is published by qBittorrent releases with shared volumes.
+const qbittorrentLocationShape = downloadLocationShape.extend({
+  sharedVolume: z
+    .looseObject({ id: z.string(), subpath: z.string() })
+    .nullable()
+    .catch(null),
+})
 
 export const main = sdk.setupMain(async ({ effects }) => {
   console.info(i18n('Starting Shelfarr!'))
   const store = await storeJson.read().const(effects)
   if (!store?.adminPassword)
     throw new Error(i18n('Set the admin password before signing in'))
-  const outputPaths = [
-    store.audiobookPath,
-    store.ebookPath,
-    store.comicbookPath,
-  ]
-  if (!validMediaPaths(store.mediaSources, outputPaths))
+
+  // Granting, revoking, renaming or changing a shared volume re-runs main.
+  const granted = await sdk.getSharedVolumes(effects).const()
+  const output = resolveOutputPaths(store, granted)
+  const outputPaths = Object.values(output)
+  const grantedRoots = storageRoots(store.mediaSources, granted)
+  if (!validMediaPaths(grantedRoots, outputPaths))
     throw new Error(
       i18n('Output folders must be inside selected storage, not its root.'),
     )
@@ -116,6 +128,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
       mountpoint: '/rails/tmp',
       readonly: false,
     })
+    .mountAssets({ subpath: null, mountpoint: '/assets', type: 'directory' })
   if (store.mediaSources.includes('filebrowser'))
     mounts = mounts.mountDependency<typeof filebrowserManifest>({
       dependencyId: 'filebrowser',
@@ -171,6 +184,27 @@ export const main = sdk.setupMain(async ({ effects }) => {
     mounts,
     'shelfarr-sub',
   )
+
+  const mountedIds = new Set<string>()
+  for (const { id, name, readonly } of granted) {
+    const outcome = await sub.tryMountSharedVolume({
+      id,
+      mountpoint: sharedVolumePath(name),
+      readonly,
+    })
+    if (outcome.kind === 'mounted') mountedIds.add(id)
+  }
+  const writableRoots = storageRoots(
+    store.mediaSources,
+    granted.filter((v) => mountedIds.has(v.id) && !v.readonly),
+  )
+  if (!validMediaPaths(writableRoots, outputPaths))
+    throw new Error(
+      i18n(
+        'An output folder is on a shared volume that is unavailable or read-only. Make it available and give Shelfarr read/write access, or change Media Storage.',
+      ),
+    )
+
   const readKey = async (path: string) =>
     (
       await FileHelper.string(await sub.subpath(path))
@@ -183,23 +217,34 @@ export const main = sdk.setupMain(async ({ effects }) => {
   const qbittorrentKey = qbittorrentAddress
     ? await readKey('/mnt/qbittorrent/api-key')
     : null
-  const qbittorrentDownloadPath = qbittorrentAddress
+  const qbittorrentLocation = qbittorrentAddress
     ? await FileHelper.json(
         await sub.subpath(`/mnt/qbittorrent/${downloadLocationFile}`),
-        downloadLocationShape,
+        qbittorrentLocationShape,
       )
-        .read(({ downloadPath }) => downloadPath)
+        .read(({ downloadPath, sharedVolume }) => ({
+          downloadPath,
+          sharedVolume,
+        }))
         .const(effects)
     : null
+  const qbittorrentVolume = qbittorrentLocation?.sharedVolume
+  const qbittorrentVolumeName = granted.find(
+    (v) => v.id === qbittorrentVolume?.id,
+  )?.name
+  const qbittorrentDownloadPath = qbittorrentVolume
+    ? qbittorrentVolumeName &&
+      `${sharedVolumePath(qbittorrentVolumeName)}/${qbittorrentVolume.subpath}`
+    : (qbittorrentLocation?.downloadPath ?? null)
   if (
     qbittorrentAddress &&
     qbittorrentKey &&
     (!qbittorrentDownloadPath ||
-      !validMediaPaths(store.mediaSources, [qbittorrentDownloadPath]))
+      !validMediaPaths(grantedRoots, [qbittorrentDownloadPath]))
   )
     throw new Error(
       i18n(
-        'qBittorrent must download to shared storage selected in Media Storage. Choose FileBrowser Quantum or NextExplorer in qBittorrent’s Set Download Location and include it in Media Storage, or disconnect qBittorrent.',
+        'qBittorrent must download to storage Shelfarr can reach: a file manager selected in Media Storage, or a shared volume Shelfarr has access to. Change qBittorrent’s Set Download Location or Shelfarr’s storage, or disconnect qBittorrent.',
       ),
     )
   const prowlarrKey = prowlarrAddress
@@ -219,7 +264,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     : null
   if (
     nzbgetCredentials?.downloadPath &&
-    !validMediaPaths(store.mediaSources, [nzbgetCredentials.downloadPath])
+    !validMediaPaths(grantedRoots, [nzbgetCredentials.downloadPath])
   )
     throw new Error(
       i18n(
@@ -255,6 +300,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           'prepare-media',
           ...outputPaths,
         ],
+        env,
       },
       requires: [],
     })
@@ -271,6 +317,10 @@ export const main = sdk.setupMain(async ({ effects }) => {
           STARTOS_BOOTSTRAP: bootstrapScript,
           STARTOS_CONFIG: JSON.stringify({
             ...store,
+            ...output,
+            sharedVolumeMounts: Object.fromEntries(
+              granted.map(({ id, name }) => [id, sharedVolumePath(name)]),
+            ),
             // A withdrawn export clears Shelfarr's cached credential.
             audiobookshelf: audiobookshelfAddress
               ? audiobookshelfKey
@@ -327,4 +377,36 @@ export const main = sdk.setupMain(async ({ effects }) => {
       },
       requires: ['bootstrap'],
     })
+    .addHealthCheck('shared-volumes', () =>
+      granted.length
+        ? {
+            ready: {
+              display: i18n('Shared Volumes'),
+              gracePeriod: 0,
+              trigger: sdk.trigger.onceTrigger,
+              fn: () => {
+                const available: string[] = []
+                const unavailable: string[] = []
+                for (const { id, name } of granted)
+                  (mountedIds.has(id) ? available : unavailable).push(name)
+                const messages = [
+                  available.length &&
+                    i18n('Available under /mnt/volumes: ${names}', {
+                      names: available.join(', '),
+                    }),
+                  unavailable.length &&
+                    i18n('Not available: ${names}', {
+                      names: unavailable.join(', '),
+                    }),
+                ]
+                return {
+                  result: unavailable.length ? 'failure' : 'success',
+                  message: messages.filter(Boolean).join('\n'),
+                }
+              },
+            },
+            requires: [],
+          }
+        : null,
+    )
 })

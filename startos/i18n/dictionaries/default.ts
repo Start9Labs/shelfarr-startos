@@ -18,9 +18,9 @@ const dict = {
   'Connect Prowlarr': 14,
   'Toggle automatic connection to Prowlarr on this server. Shelfarr searches Prowlarr directly. Changing the connection restarts Shelfarr.': 15,
   'Media Storage': 16,
-  'Choose shared storage and output folders. Changing storage restarts Shelfarr but does not move files.': 17,
+  'Choose storage and output folders. Shared volumes Shelfarr has access to are mounted at /mnt/volumes/<volume name>. Changing storage restarts Shelfarr but does not move files.': 17,
   Storage: 18,
-  'FileBrowser Quantum: /mnt/filebrowser. NextExplorer: /mnt/nextexplorer, with one folder per location.': 19,
+  'FileBrowser Quantum: /mnt/filebrowser. NextExplorer: /mnt/nextexplorer, with one folder per location. Leave empty to use only shared volumes.': 19,
   'Audiobook Folder': 20,
   'Ebook Folder': 21,
   'Comic Folder': 22,
@@ -38,10 +38,15 @@ const dict = {
   'Connect NZBGet': 50,
   'Toggle the managed NZBGet client. Select its file manager in Media Storage. The completed-download folder and restricted login are provided automatically. Changing the connection restarts Shelfarr.': 51,
   'NZBGet’s download folder must be inside selected storage. Change Media Storage or disconnect NZBGet.': 52,
-  'qBittorrent must download to shared storage selected in Media Storage. Choose FileBrowser Quantum or NextExplorer in qBittorrent’s Set Download Location and include it in Media Storage, or disconnect qBittorrent.': 53,
+  'qBittorrent must download to storage Shelfarr can reach: a file manager selected in Media Storage, or a shared volume Shelfarr has access to. Change qBittorrent’s Set Download Location or Shelfarr’s storage, or disconnect qBittorrent.': 53,
   'Disconnect Audiobookshelf': 54,
   'Connect Audiobookshelf': 55,
   'Toggle automatic connection to Audiobookshelf on this server. Enable Service Integrations there when prompted. Choose libraries in Shelfarr’s settings. Changing the connection restarts Shelfarr.': 56,
+  'An output folder is on a shared volume that is unavailable or read-only. Make it available and give Shelfarr read/write access, or change Media Storage.': 57,
+  'Shared Volumes': 58,
+  'Not available: ${names}': 59,
+  'Available under /mnt/volumes: ${names}': 60,
+  'Output folders must be below a selected file manager or a shared volume with read/write access.': 61,
 } as const
 
 export type I18nKey = keyof typeof dict
