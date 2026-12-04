@@ -7,7 +7,7 @@ module StartOSVolumePaths
   # Moves whose Reference-mode links are not yet all retargeted.
   LINK_MOVES_KEY = "startos_shared_volume_link_moves"
 
-  def self.reconcile!(mounts, local_client_names:)
+  def self.reconcile!(mounts, local_client_names:, library_roots:)
     pool = ActiveRecord::Base.connection_pool
     pool.with_connection do |db|
       db.transaction do
@@ -28,11 +28,11 @@ module StartOSVolumePaths
         metadata[METADATA_KEY] = JSON.generate(mounts)
         metadata[LINK_MOVES_KEY] = JSON.generate(pending)
       end
-      repair_reference_links!(pool.internal_metadata)
+      repair_reference_links!(pool.internal_metadata, library_roots)
     end
   end
 
-  def self.repair_reference_links!(metadata)
+  def self.repair_reference_links!(metadata, library_roots)
     pending = JSON.parse(metadata[LINK_MOVES_KEY] || "[]")
     return if pending.empty?
 
@@ -42,7 +42,10 @@ module StartOSVolumePaths
       next if roots.empty?
 
       path = book.file_path
-      if File.lstat(path).directory?
+      # A flat import's folder is an output root shared with other writers' links.
+      if library_roots.include?(path.chomp("/"))
+        warn "Not retargeting Reference links in output root #{path} for book ##{book.id}"
+      elsif File.lstat(path).directory?
         Find.find(path, ignore_error: false) do |entry|
           complete = false unless repair_reference_link!(entry, pending, roots)
         end
@@ -76,6 +79,12 @@ module StartOSVolumePaths
     staged = File.join(File.dirname(entry), ".#{File.basename(entry)}.startos-relink")
     File.unlink(staged) if File.symlink?(staged)
     File.symlink(moved, staged)
+    # A concurrent writer's replacement of the entry is left in place.
+    unless File.symlink?(entry) && File.readlink(entry) == target
+      File.unlink(staged)
+      return true
+    end
+
     File.rename(staged, entry)
     true
   end
