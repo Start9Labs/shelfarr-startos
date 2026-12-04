@@ -1,7 +1,10 @@
+require "find"
 require "json"
 
 module StartOSVolumePaths
   METADATA_KEY = "startos_shared_volume_mounts"
+  # Moves whose Reference-mode links are not yet all retargeted.
+  LINK_MOVES_KEY = "startos_shared_volume_link_moves"
 
   def self.reconcile!(mounts)
     pool = ActiveRecord::Base.connection_pool
@@ -18,9 +21,51 @@ module StartOSVolumePaths
         end.reject { |from, to| from == to }
 
         rewrite_library_paths(moves)
+        pending = JSON.parse(metadata[LINK_MOVES_KEY] || "[]")
+        pending = (pending.map { |from, to| [from, rewrite_path(to, moves)] } + moves.to_a)
+          .reject { |from, to| from == to }.uniq
         metadata[METADATA_KEY] = JSON.generate(mounts)
+        metadata[LINK_MOVES_KEY] = JSON.generate(pending)
+      end
+      repair_reference_links!(pool.internal_metadata)
+    end
+  end
+
+  # Retargets only symlinks under a Reference-mode book whose new target lies
+  # within that book's recorded reference roots.
+  def self.repair_reference_links!(metadata)
+    pending = JSON.parse(metadata[LINK_MOVES_KEY] || "[]")
+    return if pending.empty?
+
+    complete = true
+    Book.unscoped.where.not(reference_target_roots: nil).where.not(file_path: [nil, ""]).find_each do |book|
+      roots = book.reference_target_roots.map { |root| root.path.to_s }
+      next if roots.empty?
+
+      begin
+        File.lstat(book.file_path)
+      rescue SystemCallError
+        complete = false
+        next
+      end
+      Find.find(book.file_path) do |entry|
+        next unless File.symlink?(entry)
+
+        target = File.readlink(entry)
+        moved = rewrite_path(target, pending)
+        next if moved == target
+        next unless roots.any? { |root| moved == root || moved.start_with?("#{root}/") }
+
+        staged = File.join(File.dirname(entry), ".#{File.basename(entry)}.startos-relink")
+        File.unlink(staged) if File.symlink?(staged)
+        File.symlink(moved, staged)
+        File.rename(staged, entry)
+      rescue SystemCallError => error
+        warn "Cannot retarget #{entry}: #{error.message}"
+        complete = false
       end
     end
+    metadata[LINK_MOVES_KEY] = "[]" if complete
   end
 
   def self.rewrite_library_paths(moves)
@@ -36,7 +81,7 @@ module StartOSVolumePaths
       Upload.unscoped, moves,
       paths: %i[cleanup_source_path destination_configured_root destination_path destination_root file_path library_path]
     )
-    rewrite_rows(Setting.unscoped.where(key: "download_local_path"), moves, paths: %i[value])
+    rewrite_rows(Setting.unscoped.where(key: %w[download_local_path download_remote_path]), moves, paths: %i[value])
   end
 
   def self.rewrite_rows(scope, moves, paths:, json: [])

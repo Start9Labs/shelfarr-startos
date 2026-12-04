@@ -45,7 +45,8 @@ export function storageRoots(
   ]
 }
 
-const normalizedPath = (path: string) => posix.normalize(path).replace(/\/+$/, '')
+const normalizedPath = (path: string) =>
+  posix.normalize(path).replace(/\/+$/, '')
 const isInside = (path: string, root: string) => path.startsWith(`${root}/`)
 
 /** Whether every path lies strictly beneath one of the roots. */
