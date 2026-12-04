@@ -47,6 +47,7 @@ export default {
     58: 'Volúmenes compartidos',
     59: 'No disponibles: ${names}',
     60: 'Disponibles en /mnt/volumes: ${names}',
+    61: 'Las carpetas de salida deben estar bajo un gestor de archivos seleccionado o un volumen compartido con acceso de lectura y escritura.',
   },
   de_DE: {
     0: 'Shelfarr wird gestartet!',
@@ -94,6 +95,7 @@ export default {
     58: 'Geteilte Volumes',
     59: 'Nicht verfügbar: ${names}',
     60: 'Verfügbar unter /mnt/volumes: ${names}',
+    61: 'Ausgabeordner müssen unter einem ausgewählten Dateimanager oder einem geteilten Volume mit Lese-/Schreibzugriff liegen.',
   },
   pl_PL: {
     0: 'Uruchamianie Shelfarr!',
@@ -141,6 +143,7 @@ export default {
     58: 'Woluminy współdzielone',
     59: 'Niedostępne: ${names}',
     60: 'Dostępne w /mnt/volumes: ${names}',
+    61: 'Foldery wyjściowe muszą znajdować się wewnątrz wybranego menedżera plików lub woluminu współdzielonego z dostępem do odczytu i zapisu.',
   },
   fr_FR: {
     0: 'Démarrage de Shelfarr !',
@@ -188,5 +191,6 @@ export default {
     58: 'Volumes partagés',
     59: 'Non disponibles : ${names}',
     60: 'Disponibles dans /mnt/volumes : ${names}',
+    61: 'Les dossiers de sortie doivent se trouver sous un gestionnaire de fichiers sélectionné ou un volume partagé accessible en lecture et en écriture.',
   },
 } satisfies Record<string, LangDict>

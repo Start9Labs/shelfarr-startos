@@ -33,15 +33,12 @@ import { sdk } from './sdk'
 import {
   bootstrapScript,
   mediaMountpoints,
-  outputPaths as resolveOutputPaths,
   prepareMediaScript,
-  recordVolumeNames,
-  SharedVolume,
+  resolveOutputPaths,
   sharedVolumePath,
   storageRoots,
   uiPort,
   validMediaPaths,
-  volumeRenames,
 } from './utils'
 
 // The sharedVolume field is published by qBittorrent releases with shared volumes.
@@ -54,30 +51,15 @@ const qbittorrentLocationShape = downloadLocationShape.extend({
 
 export const main = sdk.setupMain(async ({ effects }) => {
   console.info(i18n('Starting Shelfarr!'))
-  // Recording a volume name must not restart Shelfarr.
-  const store = await storeJson
-    .read(({ sharedVolumeNames, ...rest }) => rest)
-    .const(effects)
+  const store = await storeJson.read().const(effects)
   if (!store?.adminPassword)
     throw new Error(i18n('Set the admin password before signing in'))
 
   // Granting, revoking, renaming or changing a shared volume re-runs main.
   const granted = await sdk.getSharedVolumes(effects).const()
-  const knownNames =
-    (await storeJson.read((s) => s.sharedVolumeNames).once()) ?? {}
-  const sharedVolumeNames = recordVolumeNames(knownNames, granted)
-  if (JSON.stringify(sharedVolumeNames) !== JSON.stringify(knownNames))
-    await storeJson.update(effects, (s) => s && { ...s, sharedVolumeNames })
-  const output = resolveOutputPaths({ ...store, sharedVolumeNames }, granted)
-  const outputPaths = [
-    output.audiobookPath,
-    output.ebookPath,
-    output.comicbookPath,
-  ]
-  const grantedRoots = storageRoots(
-    store.mediaSources,
-    granted.map((v) => v.name),
-  )
+  const output = resolveOutputPaths(store, granted)
+  const outputPaths = Object.values(output)
+  const grantedRoots = storageRoots(store.mediaSources, granted)
   if (!validMediaPaths(grantedRoots, outputPaths))
     throw new Error(
       i18n('Output folders must be inside selected storage, not its root.'),
@@ -146,6 +128,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
       mountpoint: '/rails/tmp',
       readonly: false,
     })
+    .mountAssets({ subpath: null, mountpoint: '/assets', type: 'directory' })
   if (store.mediaSources.includes('filebrowser'))
     mounts = mounts.mountDependency<typeof filebrowserManifest>({
       dependencyId: 'filebrowser',
@@ -202,23 +185,18 @@ export const main = sdk.setupMain(async ({ effects }) => {
     'shelfarr-sub',
   )
 
-  const sharedVolumes: SharedVolume[] = []
+  const mountedIds = new Set<string>()
   for (const { id, name, readonly } of granted) {
     const outcome = await sub.tryMountSharedVolume({
       id,
       mountpoint: sharedVolumePath(name),
       readonly,
     })
-    sharedVolumes.push({
-      id,
-      name,
-      readonly,
-      mounted: outcome.kind === 'mounted',
-    })
+    if (outcome.kind === 'mounted') mountedIds.add(id)
   }
   const writableRoots = storageRoots(
     store.mediaSources,
-    sharedVolumes.filter((v) => v.mounted && !v.readonly).map((v) => v.name),
+    granted.filter((v) => mountedIds.has(v.id) && !v.readonly),
   )
   if (!validMediaPaths(writableRoots, outputPaths))
     throw new Error(
@@ -322,6 +300,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
           'prepare-media',
           ...outputPaths,
         ],
+        env,
       },
       requires: [],
     })
@@ -339,7 +318,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
           STARTOS_CONFIG: JSON.stringify({
             ...store,
             ...output,
-            volumeRenames: volumeRenames(sharedVolumeNames, granted),
+            sharedVolumeMounts: Object.fromEntries(
+              granted.map(({ id, name }) => [id, sharedVolumePath(name)]),
+            ),
             // A withdrawn export clears Shelfarr's cached credential.
             audiobookshelf: audiobookshelfAddress
               ? audiobookshelfKey
@@ -397,31 +378,31 @@ export const main = sdk.setupMain(async ({ effects }) => {
       requires: ['bootstrap'],
     })
     .addHealthCheck('shared-volumes', () =>
-      sharedVolumes.length
+      granted.length
         ? {
             ready: {
               display: i18n('Shared Volumes'),
               gracePeriod: 0,
               trigger: sdk.trigger.onceTrigger,
               fn: () => {
-                const names = (mounted: boolean) =>
-                  sharedVolumes
-                    .filter((v) => v.mounted === mounted)
-                    .map((v) => v.name)
-                    .join(', ')
-                return names(false)
-                  ? {
-                      result: 'failure' as const,
-                      message: i18n('Not available: ${names}', {
-                        names: names(false),
-                      }),
-                    }
-                  : {
-                      result: 'success' as const,
-                      message: i18n('Available under /mnt/volumes: ${names}', {
-                        names: names(true),
-                      }),
-                    }
+                const available: string[] = []
+                const unavailable: string[] = []
+                for (const { id, name } of granted)
+                  (mountedIds.has(id) ? available : unavailable).push(name)
+                const messages = [
+                  available.length &&
+                    i18n('Available under /mnt/volumes: ${names}', {
+                      names: available.join(', '),
+                    }),
+                  unavailable.length &&
+                    i18n('Not available: ${names}', {
+                      names: unavailable.join(', '),
+                    }),
+                ]
+                return {
+                  result: unavailable.length ? 'failure' : 'success',
+                  message: messages.filter(Boolean).join('\n'),
+                }
               },
             },
             requires: [],

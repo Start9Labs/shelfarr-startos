@@ -46,6 +46,7 @@ const dict = {
   'Shared Volumes': 58,
   'Not available: ${names}': 59,
   'Available under /mnt/volumes: ${names}': 60,
+  'Output folders must be below a selected file manager or a shared volume with read/write access.': 61,
 } as const
 
 export type I18nKey = keyof typeof dict

@@ -1,12 +1,7 @@
 import { storeJson } from '../fileModels/store.json'
 import { i18n } from '../i18n'
 import { sdk } from '../sdk'
-import {
-  outputPaths,
-  recordVolumeNames,
-  storageRoots,
-  validMediaPaths,
-} from '../utils'
+import { resolveOutputPaths, selectedOutputPaths } from '../utils'
 
 const { InputSpec, Value } = sdk
 
@@ -56,33 +51,22 @@ export const mediaStorage = sdk.Action.withInput(
     return (
       store && {
         mediaSources: store.mediaSources,
-        ...outputPaths(store, granted),
+        ...resolveOutputPaths(store, granted),
       }
     )
   },
   async ({ effects, input }) => {
     const granted = await sdk.getSharedVolumes(effects).once()
-    if (
-      !validMediaPaths(
-        storageRoots(
-          input.mediaSources,
-          granted.map((v) => v.name),
-        ),
-        [input.audiobookPath, input.ebookPath, input.comicbookPath],
-      )
-    )
+    const paths = selectedOutputPaths(input, granted)
+    if (!paths)
       throw new Error(
-        i18n('Output folders must be inside selected storage, not its root.'),
+        i18n(
+          'Output folders must be below a selected file manager or a shared volume with read/write access.',
+        ),
       )
-    // Records the names the input's paths were written under.
     await storeJson.update(
       effects,
-      (s) =>
-        s && {
-          ...s,
-          ...input,
-          sharedVolumeNames: recordVolumeNames(s.sharedVolumeNames, granted),
-        },
+      (s) => s && { ...s, mediaSources: input.mediaSources, ...paths },
     )
   },
 )
