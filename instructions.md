@@ -40,7 +40,7 @@ Use only sources and content you are authorized to access.
 - With read/write access, Shelfarr can create, change, move and delete any file on the volume, not only in its own folders. Give read-only access to a volume Shelfarr only needs to read from.
 - Output folders on a shared volume need read/write access, and the volume must be available when Shelfarr starts. Other volumes that are offline are skipped; the **Shared Volumes** health check names them.
 - Renaming a volume updates its recorded output folders and file locations on Shelfarr's next start; it does not move files. If a grant is removed, give Shelfarr access to the original volume again rather than creating another one with the same name.
-- Files imported in **Reference** mode are links into the download folder. When the download volume is renamed, Shelfarr updates those links on its next start, provided the library they are in is available. With a blank folder template, these links sit directly in the output folder and are not updated; re-import those books after renaming.
+- **Reference** imports keep links to the original download path. Use **Copy** or **Hardlink** to re-import books before renaming their download volume. If it was already renamed, restore the original name and grant to recover access to those links. Shelfarr refuses to start if a different granted volume takes a name still used by Reference imports; rename the new volume or remove its Shelfarr grant.
 
 If you publish Shelfarr through a tunnel to hide your home IP, send its outbound traffic through that tunnel too. Metadata providers, indexers and download sources otherwise see your usual outbound IP. Nothing needs changing if the tunnel is only for reachability.
 
