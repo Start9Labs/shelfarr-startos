@@ -106,7 +106,11 @@ export const bootstrapScript = String.raw`
 require "json"
 require "/assets/scripts/reconcile-volume-paths"
 c = JSON.parse(ENV.fetch("STARTOS_CONFIG"))
-StartOSVolumePaths.reconcile!(c.fetch("sharedVolumeMounts"))
+qbittorrent_client = "qBittorrent (StartOS)"
+nzbget_client = "NZBGet (StartOS)"
+StartOSVolumePaths.reconcile!(
+  c.fetch("sharedVolumeMounts"), local_client_names: [qbittorrent_client, nzbget_client]
+)
 SettingsService.seed_defaults!
 User.transaction do
   user = User.active.find_or_initialize_by(username: "admin")
@@ -160,7 +164,7 @@ elsif c["audiobookshelf"]
   AudiobookshelfLibrarySyncJob.perform_later if changed
 end
 [
-  ["qBittorrent (StartOS)", c.fetch("qbittorrentConnected"), c["qbittorrent"] && {
+  [qbittorrent_client, c.fetch("qbittorrentConnected"), c["qbittorrent"] && {
     client_type: "qbittorrent",
     url: c["qbittorrent"].fetch("url"),
     api_key: c["qbittorrent"].fetch("apiKey"),
@@ -169,7 +173,7 @@ end
     # qBittorrent owns the download location; imports follow its shared export.
     download_path: c["qbittorrent"].fetch("downloadPath")
   }],
-  ["NZBGet (StartOS)", c.fetch("nzbgetConnected"), c["nzbget"] && {
+  [nzbget_client, c.fetch("nzbgetConnected"), c["nzbget"] && {
     client_type: "nzbget",
     url: c["nzbget"].fetch("url"),
     username: c["nzbget"].fetch("username"),
