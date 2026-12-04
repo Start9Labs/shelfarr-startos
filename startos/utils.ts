@@ -109,9 +109,7 @@ c = JSON.parse(ENV.fetch("STARTOS_CONFIG"))
 qbittorrent_client = "qBittorrent (StartOS)"
 nzbget_client = "NZBGet (StartOS)"
 StartOSVolumePaths.reconcile!(
-  c.fetch("sharedVolumeMounts"),
-  local_client_names: [qbittorrent_client, nzbget_client],
-  library_roots: c.values_at("audiobookPath", "ebookPath", "comicbookPath").map { |path| path.chomp("/") }
+  c.fetch("sharedVolumeMounts"), local_client_names: [qbittorrent_client, nzbget_client]
 )
 SettingsService.seed_defaults!
 User.transaction do
