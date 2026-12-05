@@ -9,7 +9,7 @@ export const connectNzbget = sdk.Action.withoutInput(
       ? i18n('Disconnect NZBGet')
       : i18n('Connect NZBGet'),
     description: i18n(
-      'Toggle the managed NZBGet client. Select its file manager in Media Storage. The completed-download folder and restricted login are provided automatically. Changing the connection restarts Shelfarr.',
+      'Toggle the managed NZBGet client. Select its file manager in Media Storage or give Shelfarr access to its shared volume. The completed-download folder and restricted login are provided automatically. Changing the connection restarts Shelfarr.',
     ),
     warning: i18n('Changing this connection restarts Shelfarr.'),
     allowedStatuses: 'any',

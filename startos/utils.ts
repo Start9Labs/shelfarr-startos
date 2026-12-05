@@ -83,9 +83,22 @@ export function resolveOutputPaths(
 ): OutputPaths<string> {
   return mapOutputPaths(store, (path) => {
     if (typeof path === 'string') return normalizedPath(path)
-    const grant = grants.find(({ id }) => id === path.volumeId)
-    return grant ? `${sharedVolumePath(grant.name)}/${path.subpath}` : ''
+    return resolveSharedVolumePath(grants, path.volumeId, path.subpath) ?? ''
   })
+}
+
+/** Null unless the subpath resolves strictly beneath this volume's grant. */
+export function resolveSharedVolumePath(
+  grants: readonly T.GrantedSharedVolume[],
+  id: string,
+  subpath: string,
+): string | null {
+  const grant = grants.find((v) => v.id === id)
+  if (!grant) return null
+
+  const root = sharedVolumePath(grant.name)
+  const path = normalizedPath(`${root}/${subpath}`)
+  return isInside(path, root) ? path : null
 }
 
 // Existing shared directories retain their ownership and permissions.

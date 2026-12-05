@@ -35,19 +35,27 @@ import {
   mediaMountpoints,
   prepareMediaScript,
   resolveOutputPaths,
+  resolveSharedVolumePath,
   sharedVolumePath,
   storageRoots,
   uiPort,
   validMediaPaths,
 } from './utils'
 
-// The sharedVolume field is published by qBittorrent releases with shared volumes.
-const qbittorrentLocationShape = downloadLocationShape.extend({
+const sharedDownloadFields = {
   sharedVolume: z
     .looseObject({ id: z.string(), subpath: z.string() })
     .nullable()
     .catch(null),
-})
+}
+const qbittorrentLocationShape =
+  downloadLocationShape.extend(sharedDownloadFields)
+const nzbgetCredentialsShape = credentialsShape.extend(sharedDownloadFields)
+
+type DownloadLocation = {
+  downloadPath: string | null
+  sharedVolume: z.infer<typeof sharedDownloadFields.sharedVolume>
+}
 
 export const main = sdk.setupMain(async ({ effects }) => {
   console.info(i18n('Starting Shelfarr!'))
@@ -205,6 +213,31 @@ export const main = sdk.setupMain(async ({ effects }) => {
       ),
     )
 
+  const requireDownloadPath = (
+    client: string,
+    location: DownloadLocation | null,
+  ) => {
+    const shared = location?.sharedVolume
+    const path = shared
+      ? resolveSharedVolumePath(granted, shared.id, shared.subpath)
+      : location?.downloadPath
+    if (path?.includes('\\'))
+      throw new Error(
+        i18n(
+          '${client}’s download path contains a backslash, which Shelfarr treats as a folder separator. Rename the volume or choose a different download folder.',
+          { client },
+        ),
+      )
+    if (!path || !validMediaPaths(grantedRoots, [path]))
+      throw new Error(
+        i18n(
+          '${client} must download to a folder in a file manager selected in Media Storage or on a shared volume granted to Shelfarr. Change its download location or Shelfarr’s storage, or disconnect it.',
+          { client },
+        ),
+      )
+    return path
+  }
+
   const readKey = async (path: string) =>
     (
       await FileHelper.string(await sub.subpath(path))
@@ -228,49 +261,30 @@ export const main = sdk.setupMain(async ({ effects }) => {
         }))
         .const(effects)
     : null
-  const qbittorrentVolume = qbittorrentLocation?.sharedVolume
-  const qbittorrentVolumeName = granted.find(
-    (v) => v.id === qbittorrentVolume?.id,
-  )?.name
-  const qbittorrentDownloadPath = qbittorrentVolume
-    ? qbittorrentVolumeName &&
-      `${sharedVolumePath(qbittorrentVolumeName)}/${qbittorrentVolume.subpath}`
-    : (qbittorrentLocation?.downloadPath ?? null)
-  if (
-    qbittorrentAddress &&
-    qbittorrentKey &&
-    (!qbittorrentDownloadPath ||
-      !validMediaPaths(grantedRoots, [qbittorrentDownloadPath]))
-  )
-    throw new Error(
-      i18n(
-        'qBittorrent must download to storage Shelfarr can reach: a file manager selected in Media Storage, or a shared volume Shelfarr has access to. Change qBittorrent’s Set Download Location or Shelfarr’s storage, or disconnect qBittorrent.',
-      ),
-    )
+  const qbittorrentDownloadPath =
+    qbittorrentAddress && qbittorrentKey
+      ? requireDownloadPath('qBittorrent', qbittorrentLocation)
+      : null
   const prowlarrKey = prowlarrAddress
     ? await readKey('/mnt/prowlarr/api-key')
     : null
   const nzbgetCredentials = nzbgetAddress
     ? await FileHelper.json(
         await sub.subpath('/mnt/nzbget/credentials.json'),
-        credentialsShape,
+        nzbgetCredentialsShape,
       )
-        .read(({ username, password, downloadPath }) => ({
+        .read(({ username, password, downloadPath, sharedVolume }) => ({
           username,
           password,
           downloadPath,
+          sharedVolume,
         }))
         .const(effects)
     : null
-  if (
-    nzbgetCredentials?.downloadPath &&
-    !validMediaPaths(grantedRoots, [nzbgetCredentials.downloadPath])
-  )
-    throw new Error(
-      i18n(
-        'NZBGet’s download folder must be inside selected storage. Change Media Storage or disconnect NZBGet.',
-      ),
-    )
+  const nzbgetDownloadPath =
+    nzbgetCredentials?.downloadPath || nzbgetCredentials?.sharedVolume
+      ? requireDownloadPath('NZBGet', nzbgetCredentials)
+      : null
   await writeFile(
     `${await sub.rootfs}/usr/local/share/ca-certificates/startos.crt`,
     await sdk.getRootCa(effects),
@@ -341,10 +355,12 @@ export const main = sdk.setupMain(async ({ effects }) => {
                   }
                 : null,
             nzbget:
-              nzbgetAddress && nzbgetCredentials?.downloadPath
+              nzbgetAddress && nzbgetCredentials && nzbgetDownloadPath
                 ? {
                     url: `http://${nzbgetAddress}`,
-                    ...nzbgetCredentials,
+                    username: nzbgetCredentials.username,
+                    password: nzbgetCredentials.password,
+                    downloadPath: nzbgetDownloadPath,
                   }
                 : null,
             prowlarr:

@@ -6,4 +6,4 @@ Develop it inside a StartOS packaging workspace created by `start-cli s9pk init-
 which provides the packaging guide and agent context one level up. If you're reading this in a
 bare clone with no workspace, the full guide is at <https://docs.start9.com/packaging>.
 
-- Once qBittorrent's `next` exports the shared-volume contract, import its `sharedVolumePath` and remove the local `downloadLocationShape` extension.
+- `sharedDownloadFields` bridges the `preview` and `next` export schemas. Use the imported shapes and qBittorrent's `sharedVolumePath` once the pinned revisions include them.
