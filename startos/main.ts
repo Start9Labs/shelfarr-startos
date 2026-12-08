@@ -125,13 +125,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
 
   let mounts = sdk.Mounts.of()
     .mountVolume({
-      volumeId: 'main',
+      volume: sdk.volumes.main,
       subpath: 'storage',
       mountpoint: '/rails/storage',
       readonly: false,
     })
     .mountVolume({
-      volumeId: 'main',
+      volume: sdk.volumes.main,
       subpath: 'tmp',
       mountpoint: '/rails/tmp',
       readonly: false,
