@@ -14,7 +14,7 @@ export const manifest = setupManifest({
   sharedVolumes: true,
   images: {
     shelfarr: {
-      source: { dockerTag: 'ghcr.io/pedro-revez-silva/shelfarr:2026.11.16.1' },
+      source: { dockerTag: 'ghcr.io/pedro-revez-silva/shelfarr:2026.12.07.1' },
       arch: ['x86_64', 'aarch64'],
     },
   },
