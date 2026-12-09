@@ -11,6 +11,7 @@ export const manifest = setupManifest({
   donationUrl: null,
   description: { short, long },
   volumes: ['main', 'startos'],
+  sharedVolumes: true,
   images: {
     shelfarr: {
       source: { dockerTag: 'ghcr.io/pedro-revez-silva/shelfarr:2026.11.16.1' },

@@ -1,7 +1,9 @@
 import { posix } from 'node:path'
+import type { T } from '@start9labs/start-sdk'
 import {
   filebrowserMountpoint,
   nextexplorerMountpoint,
+  sharedVolumePath,
 } from 'qbittorrent-startos/startos/utils'
 import { Store } from './fileModels/store.json'
 
@@ -14,33 +16,112 @@ export const mediaMountpoints = {
   nextexplorer: nextexplorerMountpoint,
 } as const
 
-export function validMediaPaths(
+type OutputPaths<Path> = {
+  audiobookPath: Path
+  ebookPath: Path
+  comicbookPath: Path
+}
+
+function mapOutputPaths<A, B>(
+  paths: OutputPaths<A>,
+  map: (path: A) => B,
+): OutputPaths<B> {
+  return {
+    audiobookPath: map(paths.audiobookPath),
+    ebookPath: map(paths.ebookPath),
+    comicbookPath: map(paths.comicbookPath),
+  }
+}
+
+export function storageRoots(
   sources: Store['mediaSources'],
-  paths: string[],
+  volumes: readonly Pick<T.GrantedSharedVolume, 'name'>[],
 ) {
+  return [
+    ...sources.map((source) => mediaMountpoints[source]),
+    ...volumes.map(({ name }) => sharedVolumePath(name)),
+  ]
+}
+
+const normalizedPath = (path: string) =>
+  posix.normalize(path).replace(/\/+$/, '')
+const isInside = (path: string, root: string) => path.startsWith(`${root}/`)
+
+/** Whether every path lies strictly beneath one of the roots. */
+export function validMediaPaths(roots: readonly string[], paths: string[]) {
   return paths.every((path) => {
-    const normalized = posix.normalize(path).replace(/\/+$/, '')
-    return sources.some((source) =>
-      normalized.startsWith(`${mediaMountpoints[source]}/`),
-    )
+    const normalized = normalizedPath(path)
+    return roots.some((root) => isInside(normalized, root))
   })
+}
+
+export function selectedOutputPaths(
+  input: OutputPaths<string> & Pick<Store, 'mediaSources'>,
+  grants: readonly T.GrantedSharedVolume[],
+): OutputPaths<Store['audiobookPath']> | null {
+  const writable = grants.filter(({ readonly }) => !readonly)
+  const paths = mapOutputPaths(input, normalizedPath)
+  const roots = storageRoots(input.mediaSources, writable)
+  if (!validMediaPaths(roots, Object.values(paths))) return null
+
+  return mapOutputPaths(paths, (path) => {
+    for (const { id, name } of writable) {
+      const root = sharedVolumePath(name)
+      if (isInside(path, root))
+        return { volumeId: id, subpath: path.slice(root.length + 1) }
+    }
+    return path
+  })
+}
+
+/** A revoked output selection stays bound to its volume ID, never its name. */
+export function resolveOutputPaths(
+  store: OutputPaths<Store['audiobookPath']>,
+  grants: readonly T.GrantedSharedVolume[],
+): OutputPaths<string> {
+  return mapOutputPaths(store, (path) => {
+    if (typeof path === 'string') return normalizedPath(path)
+    return resolveSharedVolumePath(grants, path.volumeId, path.subpath) ?? ''
+  })
+}
+
+/** Null unless the subpath resolves strictly beneath this volume's grant. */
+export function resolveSharedVolumePath(
+  grants: readonly T.GrantedSharedVolume[],
+  id: string,
+  subpath: string,
+): string | null {
+  const grant = grants.find((v) => v.id === id)
+  if (!grant) return null
+
+  const root = sharedVolumePath(grant.name)
+  const path = normalizedPath(`${root}/${subpath}`)
+  return isInside(path, root) ? path : null
 }
 
 // Existing shared directories retain their ownership and permissions.
 export const prepareMediaScript = `
-missing=()
 for directory do
-  if [ ! -d "$directory" ]; then missing+=("$directory"); fi
-done
-for directory in "\${missing[@]}"; do
-  install -d -o 1000 -g 1000 -- "$directory"
+  if [ -d "$directory" ]; then continue; fi
+  if [[ "$directory" == ${sharedVolumePath('')}* ]]; then
+    # CIFS does not support chown.
+    gosu "$PUID:$PGID" mkdir -p -- "$directory"
+  else
+    install -d -o "$PUID" -g "$PGID" -- "$directory"
+  fi
 done
 `
 
 // Reconcile credentials before the listener opens; registration claims an empty database.
 export const bootstrapScript = String.raw`
 require "json"
+require "/assets/scripts/reconcile-volume-paths"
 c = JSON.parse(ENV.fetch("STARTOS_CONFIG"))
+qbittorrent_client = "qBittorrent (StartOS)"
+nzbget_client = "NZBGet (StartOS)"
+StartOSVolumePaths.reconcile!(
+  c.fetch("sharedVolumeMounts"), local_client_names: [qbittorrent_client, nzbget_client]
+)
 SettingsService.seed_defaults!
 User.transaction do
   user = User.active.find_or_initialize_by(username: "admin")
@@ -94,7 +175,7 @@ elsif c["audiobookshelf"]
   AudiobookshelfLibrarySyncJob.perform_later if changed
 end
 [
-  ["qBittorrent (StartOS)", c.fetch("qbittorrentConnected"), c["qbittorrent"] && {
+  [qbittorrent_client, c.fetch("qbittorrentConnected"), c["qbittorrent"] && {
     client_type: "qbittorrent",
     url: c["qbittorrent"].fetch("url"),
     api_key: c["qbittorrent"].fetch("apiKey"),
@@ -103,7 +184,7 @@ end
     # qBittorrent owns the download location; imports follow its shared export.
     download_path: c["qbittorrent"].fetch("downloadPath")
   }],
-  ["NZBGet (StartOS)", c.fetch("nzbgetConnected"), c["nzbget"] && {
+  [nzbget_client, c.fetch("nzbgetConnected"), c["nzbget"] && {
     client_type: "nzbget",
     url: c["nzbget"].fetch("url"),
     username: c["nzbget"].fetch("username"),
