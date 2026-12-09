@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises'
-import { FileHelper, z } from '@start9labs/start-sdk'
+import { FileHelper, type z } from '@start9labs/start-sdk'
 import { manifest as nzbgetManifest } from 'nzbget-startos/startos/manifest'
 import { credentialsShape } from 'nzbget-startos/startos/fileModels/credentials'
 import {
@@ -20,6 +20,7 @@ import {
   uiPort as audiobookshelfPort,
 } from 'audiobookshelf-startos/startos/utils'
 import {
+  sharedVolumePath,
   uiHostId as qbittorrentHostId,
   uiPort as qbittorrentPort,
 } from 'qbittorrent-startos/startos/utils'
@@ -36,26 +37,15 @@ import {
   prepareMediaScript,
   resolveOutputPaths,
   resolveSharedVolumePath,
-  sharedVolumePath,
   storageRoots,
   uiPort,
   validMediaPaths,
 } from './utils'
 
-const sharedDownloadFields = {
-  sharedVolume: z
-    .looseObject({ id: z.string(), subpath: z.string() })
-    .nullable()
-    .catch(null),
-}
-const qbittorrentLocationShape =
-  downloadLocationShape.extend(sharedDownloadFields)
-const nzbgetCredentialsShape = credentialsShape.extend(sharedDownloadFields)
-
-type DownloadLocation = {
-  downloadPath: string | null
-  sharedVolume: z.infer<typeof sharedDownloadFields.sharedVolume>
-}
+type DownloadLocation = Pick<
+  z.infer<typeof downloadLocationShape>,
+  'downloadPath' | 'sharedVolume'
+>
 
 export const main = sdk.setupMain(async ({ effects }) => {
   console.info(i18n('Starting Shelfarr!'))
@@ -253,7 +243,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   const qbittorrentLocation = qbittorrentAddress
     ? await FileHelper.json(
         await sub.subpath(`/mnt/qbittorrent/${downloadLocationFile}`),
-        qbittorrentLocationShape,
+        downloadLocationShape,
       )
         .read(({ downloadPath, sharedVolume }) => ({
           downloadPath,
@@ -271,7 +261,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
   const nzbgetCredentials = nzbgetAddress
     ? await FileHelper.json(
         await sub.subpath('/mnt/nzbget/credentials.json'),
-        nzbgetCredentialsShape,
+        credentialsShape,
       )
         .read(({ username, password, downloadPath, sharedVolume }) => ({
           username,

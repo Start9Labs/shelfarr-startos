@@ -3,6 +3,7 @@ import type { T } from '@start9labs/start-sdk'
 import {
   filebrowserMountpoint,
   nextexplorerMountpoint,
+  sharedVolumePath,
 } from 'qbittorrent-startos/startos/utils'
 import { Store } from './fileModels/store.json'
 
@@ -14,9 +15,6 @@ export const mediaMountpoints = {
   filebrowser: filebrowserMountpoint,
   nextexplorer: nextexplorerMountpoint,
 } as const
-
-// Must match qBittorrent's and the *arr packages' shared-volume mount path.
-export const sharedVolumePath = (name: string) => `/mnt/volumes/${name}`
 
 type OutputPaths<Path> = {
   audiobookPath: Path
